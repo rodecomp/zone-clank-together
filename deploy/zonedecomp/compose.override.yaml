@@ -1,5 +1,5 @@
 services:
   web:
-    image: zonedecomp/server:target-0323-a991b09
+    image: zonedecomp/server:target-0323-c6a6b46
   worker:
-    image: zonedecomp/server:target-0323-a991b09
+    image: zonedecomp/server:target-0323-c6a6b46
