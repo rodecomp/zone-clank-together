@@ -126,6 +126,24 @@ test('a second measurement discarded because main moved is made again when the w
   assert.equal(calls.length, 2);
 });
 
+test('an owed unit that does not build leaves the others owed', async (t) => {
+  const { store, dir } = await fixture(t);
+  const v = new Verifier({ store, config: { dataDir: dir }, project: {}, log: { info() {}, error() {} } });
+  v.repo = { head: () => 'one' };
+  v.inputsChanged = () => false;
+  const calls = [];
+  v.check = async (_files, _job, { onlyUnits }) => {
+    calls.push(onlyUnits);
+    return { check: { units: onlyUnits.map((file) => ({ file, compiled: file !== 'src/bad.cpp', functions: [] })), annotationErrors: [] }, rec: { conflicts: [], unknown: [] } };
+  };
+  v.owedUnits = new Set(['src/bad.cpp', 'src/good.cpp']);
+  for (let i = 0; i < 3; i++) {
+    v.pump();
+    while (v.running) await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(calls, [['src/bad.cpp', 'src/good.cpp'], ['src/good.cpp']]);
+});
+
 test('decorated corrections require maintainer authorization and session CSRF', async (t) => {
   const f = await fixture(t);
   const before = f.state();

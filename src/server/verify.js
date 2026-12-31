@@ -14,7 +14,7 @@ import { machineFailed } from '../shared/build.js';
 import { checkUnits, inputsCurrent } from '../shared/check.js';
 import { reconcile } from '../shared/reconcile.js';
 import { STATUS, sameOriginal, resolvedEffectiveHash, resolvedEffectiveParts } from '../shared/compare.js';
-import { listSources, isUnit, unitSettings, loadProject, loadToolchainLock, scanAnnotations } from '../shared/project.js';
+import { listSources, isUnit, unitSettings, loadProject, loadToolchainLock, reshapedUnits, shapeResolves, scanAnnotations } from '../shared/project.js';
 import { changedNames, unitsMentioning, virtualNames } from './affected.js';
 import { undefinedDeclarations } from './undefined.js';
 import { sourceIncluders } from './includers.js';
@@ -316,8 +316,16 @@ export class Verifier {
     return this.syncPending || !!this.syncError;
   }
 
-  /** Read one immutable commit, including a newly selected compile-command path. */
-  refreshProject(head = this.repo.head(), { invalidateChecks = true } = {}) {
+  /** This verifier under another project configuration; the lanes sharing this one keep theirs. */
+  withProject(project) {
+    return Object.create(this, { project: { value: project, writable: true, enumerable: true } });
+  }
+
+  /**
+   * Read one immutable commit, including a newly selected compile-command path. Units it compiles
+   * differently are owed a measurement, unless the caller recorded them already (`measured`).
+   */
+  refreshProject(head = this.repo.head(), { invalidateChecks = true, measured = false } = {}) {
     if (this.projectHead === head) return false;
     const readFile = (file) => this.repo.showMany(head, [file]).get(file);
     const project = loadProject(this.repo.dir, readFile);
@@ -325,6 +333,10 @@ export class Verifier {
     const digest = lock[project.toolchain]?.clSha256 ?? null;
     const changed = JSON.stringify(project) !== JSON.stringify(this.project) || JSON.stringify(lock) !== JSON.stringify(this.config.toolchainLock);
     if (changed) {
+      if (invalidateChecks && !measured) {
+        const tracked = new Set(this.repo.trackedPaths(head));
+        this.owedUnits = new Set([...(this.owedUnits ?? []), ...reshapedUnits(this.project, project).filter((u) => tracked.has(u) && shapeResolves(project, u))]);
+      }
       // Every component holds this same object; remove obsolete optional settings as well.
       for (const key of Object.keys(this.project)) delete this.project[key];
       Object.assign(this.project, project);
@@ -502,9 +514,10 @@ export class Verifier {
   // header (remote checks: quick feedback; the submission's verification still checks them all).
   // lint: false skips the preprocessed-output lint (code that already passed it, e.g. on merge).
   // onlyUnits: compile exactly these units (a merge recompiling what changed since verification).
+  // alsoUnits: units to compile besides those `files` affects (their compile settings change).
   // targets: the functions being judged; the units that emit them are compiled too (a header's inline
   // function exists only in units that use it; a Win32/ copy is compiled out of the x64 build).
-  async check(files, jobName, { allUnits = false, timeoutMs = null, dependents = true, lint = true, onlyUnits = null, targets = null, cachedUnits = [], unitOrder = null } = {}) {
+  async check(files, jobName, { allUnits = false, timeoutMs = null, dependents = true, lint = true, onlyUnits = null, targets = null, alsoUnits = [], cachedUnits = [], unitOrder = null } = {}) {
     const changedHeaders = Object.keys(files).filter((f) => !isUnit(f));
     const submittedUnits = Object.keys(files).filter((f) => isUnit(f) && files[f] !== null);
     const units = new Set(onlyUnits ?? submittedUnits);
@@ -566,6 +579,8 @@ export class Verifier {
         }
       }
     }
+
+    for (const u of alsoUnits) units.add(u);
 
     const v = this.store.currentVersion();
     const symbols = this.store.symbolMap(v.id);
@@ -917,7 +932,14 @@ export class Verifier {
     ])];
     this.owedUnits = new Set();
     if (!units.length) return 0;
-    const changed = await this.remeasure(units, `remeasure-${jobName}`);
+    let changed;
+    try {
+      changed = await this.remeasure(units, `remeasure-${jobName}`);
+    } catch (e) {
+      // A unit that does not build must not cost the others their measurement.
+      if (e instanceof BuildRetryError) this.owedUnits = new Set(units.filter((u) => !e.diagnostic.files.includes(u)));
+      throw e;
+    }
     if (changed == null) for (const u of units) this.owedUnits.add(u);
     return changed ?? 0;
   }
