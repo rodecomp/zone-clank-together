@@ -1,5 +1,5 @@
 services:
   web:
-    image: zonedecomp/server:compile-cache-7b9e66a
+    image: zonedecomp/server:placeholder-paths-6b7cf7e
   worker:
-    image: zonedecomp/server:compile-cache-7b9e66a
+    image: zonedecomp/server:placeholder-paths-6b7cf7e
