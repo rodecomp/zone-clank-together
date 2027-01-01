@@ -1,5 +1,5 @@
 services:
   web:
-    image: zonedecomp/server:placeholder-paths-6b7cf7e
+    image: zonedecomp/server:winsock-import-1e628e6
   worker:
-    image: zonedecomp/server:placeholder-paths-6b7cf7e
+    image: zonedecomp/server:winsock-import-1e628e6
